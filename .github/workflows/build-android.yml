@@ -1,4 +1,4 @@
-name: Build Pavan Launcher
+name: Build Pavan Launcher APK
 
 on:
   workflow_dispatch:
@@ -13,81 +13,129 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
 
-      - name: Find and extract Android project
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Find and prepare launcher project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
+          is_project_dir() {
+            local dir="$1"
+            [[ -f "$dir/settings.gradle.kts" &&
+               -f "$dir/app/build.gradle.kts" &&
+               -f "$dir/app/src/main/AndroidManifest.xml" ]]
+          }
 
           PROJECT_DIR=""
 
-          # First check whether project files are already extracted.
-          PROJECT_FILE=$(find . -name settings.gradle.kts \
-            -not -path './.git/*' -print -quit)
+          # Check for an already extracted project.
+          while IFS= read -r settings_file; do
+            candidate="$(dirname "$settings_file")"
+            if is_project_dir "$candidate"; then
+              PROJECT_DIR="$candidate"
+              break
+            fi
+          done < <(
+            find . -type f -name settings.gradle.kts \
+              -not -path './.git/*' \
+              -not -path './extracted/*' -print
+          )
 
-          if [ -n "$PROJECT_FILE" ]; then
-            PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          else
+          # If no project exists, find and extract a ZIP.
+          if [[ -z "$PROJECT_DIR" ]]; then
             mkdir -p extracted
 
-            # Find a ZIP containing an Android Gradle project.
-            for ZIP in $(find . -maxdepth 2 -type f -iname '*.zip'); do
-              if unzip -Z1 "$ZIP" | grep -q 'settings.gradle.kts' &&
-                 unzip -Z1 "$ZIP" | grep -q 'app/build.gradle.kts'; then
+            while IFS= read -r zip_file; do
+              echo "Checking: $zip_file"
 
-                echo "Using project archive: $ZIP"
-                unzip -o "$ZIP" -d extracted
+              if unzip -Z1 "$zip_file" 2>/dev/null |
+                   grep -Eq '(^|/)settings.gradle.kts$' &&
+                 unzip -Z1 "$zip_file" 2>/dev/null |
+                   grep -Eq '(^|/)app/build.gradle.kts$' &&
+                 unzip -Z1 "$zip_file" 2>/dev/null |
+                   grep -Eq '(^|/)app/src/main/AndroidManifest.xml$'; then
 
-                PROJECT_FILE=$(find extracted \
-                  -name settings.gradle.kts -print -quit)
+                rm -rf extracted/*
+                unzip -q "$zip_file" -d extracted
 
-                if [ -n "$PROJECT_FILE" ]; then
-                  PROJECT_DIR=$(dirname "$PROJECT_FILE")
+                while IFS= read -r settings_file; do
+                  candidate="$(dirname "$settings_file")"
+
+                  if is_project_dir "$candidate"; then
+                    PROJECT_DIR="$candidate"
+                    break
+                  fi
+                done < <(
+                  find extracted -type f \
+                    -name settings.gradle.kts -print
+                )
+
+                if [[ -n "$PROJECT_DIR" ]]; then
+                  echo "Using archive: $zip_file"
                   break
                 fi
               fi
-            done
+            done < <(
+              find . -type f -iname '*.zip' \
+                -not -path './.git/*' \
+                -printf '%s\t%p\n' |
+                sort -nr |
+                cut -f2-
+            )
           fi
 
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android Gradle project not found."
-            echo "Upload the extracted project files or its ZIP."
+          if [[ -z "$PROJECT_DIR" ]]; then
+            echo "ERROR: Android project not found."
+            echo "Upload the complete Pavan Launcher ZIP."
             exit 1
           fi
 
+          echo "Project found: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project found at: $PROJECT_DIR"
 
-      - name: Setup Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build Android APK
+      - name: Build debug APK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
           cd "$PROJECT_DIR"
-          gradle --no-daemon clean assembleDebug
+          gradle --no-daemon --stacktrace clean :app:assembleDebug
+
+      - name: Verify APK
+        run: |
+          test -f "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          ls -lh "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Pavan-Launcher-APK
-          path: |
-            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
