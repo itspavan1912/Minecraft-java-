@@ -1,4 +1,3 @@
-```yaml
 name: Build Pavan Launcher
 
 on:
@@ -12,10 +11,11 @@ permissions:
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -32,9 +32,16 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extract launcher project
+      - name: Extract launcher ZIP
         run: |
-          unzip -o PavanLauncher_All_Files.zip -d . -x ".github/*"
+          unzip -o PavanLauncher_All_Files.zip -d extracted
+          cp -r extracted/. .
+
+      - name: Check project files
+        run: |
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
@@ -44,4 +51,5 @@ jobs:
         with:
           name: Pavan-Launcher-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-```
+          if-no-files-found: error
+          retention-days: 7
