@@ -25,31 +25,69 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
+
+      - name: Find and extract Android project
+        shell: bash
+        run: |
+          set -e
+
+          PROJECT_DIR=""
+
+          # First check whether project files are already extracted.
+          PROJECT_FILE=$(find . -name settings.gradle.kts \
+            -not -path './.git/*' -print -quit)
+
+          if [ -n "$PROJECT_FILE" ]; then
+            PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          else
+            mkdir -p extracted
+
+            # Find a ZIP containing an Android Gradle project.
+            for ZIP in $(find . -maxdepth 2 -type f -iname '*.zip'); do
+              if unzip -Z1 "$ZIP" | grep -q 'settings.gradle.kts' &&
+                 unzip -Z1 "$ZIP" | grep -q 'app/build.gradle.kts'; then
+
+                echo "Using project archive: $ZIP"
+                unzip -o "$ZIP" -d extracted
+
+                PROJECT_FILE=$(find extracted \
+                  -name settings.gradle.kts -print -quit)
+
+                if [ -n "$PROJECT_FILE" ]; then
+                  PROJECT_DIR=$(dirname "$PROJECT_FILE")
+                  break
+                fi
+              fi
+            done
+          fi
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android Gradle project not found."
+            echo "Upload the extracted project files or its ZIP."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found at: $PROJECT_DIR"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Extract launcher ZIP
+      - name: Build Android APK
+        shell: bash
         run: |
-          unzip -o PavanLauncher_All_Files.zip -d extracted
-          cp -r extracted/. .
-
-      - name: Check project files
-        run: |
-          test -f settings.gradle.kts
-          test -f app/build.gradle.kts
-          test -f app/src/main/AndroidManifest.xml
-
-      - name: Build APK
-        run: gradle --no-daemon assembleDebug
+          set -e
+          cd "$PROJECT_DIR"
+          gradle --no-daemon clean assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Pavan-Launcher-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
