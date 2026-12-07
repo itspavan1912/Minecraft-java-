@@ -3,41 +3,62 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build Pavan Launcher
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      # Download repository files
+      - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Install Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # Setup Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      # Setup Android SDK (corrected version)
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
-      - name: Extract project
-        run: unzip -o HorizonInspiredLauncher_Preview_Source.zip -d .
+      # Extract launcher project
+      - name: Extract project ZIP
+        run: |
+          unzip -o HorizonInspiredLauncher_Preview_Source.zip -d . -x ".github/*"
 
-      - name: Build APK
-        run: gradle assembleDebug
+      # Check project files
+      - name: Check project
+        run: |
+          ls -la
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          echo "Project files found!"
 
+      # Build APK
+      - name: Build Android APK
+        run: |
+          gradle --no-daemon assembleDebug
+
+      # Upload APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Pavan-Launcher-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
